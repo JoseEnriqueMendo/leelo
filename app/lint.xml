@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Falso positivo con Kotlin 2.x (K2): no ve la asignación a `value` dentro de produceState.
+         Volver a activarlo al subir AGP/Compose. -->
+    <issue id="ProduceStateDoesNotAssignValue" severity="ignore" />
+    <!-- AAPT exige mipmap-anydpi-v26 para <adaptive-icon> aunque minSdk sea 26; sin el sufijo falla el build. -->
+    <issue id="ObsoleteSdkInt">
+        <ignore path="src/main/res/mipmap-anydpi-v26" />
+    </issue>
+</lint>
