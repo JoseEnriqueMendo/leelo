@@ -1,5 +1,17 @@
 package com.lectorpdf.app
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import kotlin.math.abs
+import kotlin.math.max
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.derivedStateOf
 import android.graphics.Bitmap
 import android.net.Uri
 import android.content.Context
@@ -106,6 +118,7 @@ import kotlinx.coroutines.withContext
 data class Hit(val page: Int, val rects: List<Rect>)
 
 private const val MAX_ZOOM = 5f
+private const val MIN_ZOOM = 0.5f // alejar: varias páginas a la vista
 private const val MAX_RENDER_PX = 2048 // ~24 MB por página; con más zoom se escala (algo borroso)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -266,6 +279,9 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
     var barsVisible by remember { mutableStateOf(!isLandscape) }
     // Un solo estado (no remember(isLandscape)): el gesto de toque guarda la referencia y dejaría de funcionar al girar.
     LaunchedEffect(isLandscape) { barsVisible = !isLandscape }
+    // En horizontal la altura es escasa: barras compactas (como el original, ~48dp arriba y ~44dp abajo).
+    val topBarH = if (isLandscape) 48.dp else 64.dp
+    val bottomBarH = if (isLandscape) 44.dp else 64.dp
     val keepBars = talkBack || searchOpen || marking || menu || doc == null || saving
     val showBars = barsVisible || keepBars
     val window = activity?.window
@@ -316,6 +332,7 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.reading_options)) }
                     }
                 },
+                expandedHeight = topBarH,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = ViewerBar, titleContentColor = Color.White,
                     navigationIconContentColor = Color.White, actionIconContentColor = Color.White,
@@ -404,25 +421,70 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
             onTapHighlight = { toRemove = it },
             onTapPage = { barsVisible = !barsVisible },
             modifier = Modifier.padding(bottom = pad.calculateBottomPadding()),
-            topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 64.dp, // fijo: el texto no salta al ocultar las barras
+            topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + topBarH, // fijo: el texto no salta al ocultar las barras
         )
-            // Pestaña con el número de página pegada al borde derecho; tocarla abre "Ir a la página".
+            // Pestaña con el número de página pegada al borde derecho: tocarla abre "Ir a la página" y
+            // arrastrarla recorre el documento (su altura en la pista = progreso de lectura).
             val indicatorDesc = stringResource(R.string.page_indicator_desc, page + 1, doc.pageCount)
-            val chipTop by animateDpAsState(if (showBars) 64.dp else 0.dp, tween(200), label = "chipTop") // bajo la cabecera si está visible
+            val chipTop by animateDpAsState(if (showBars) topBarH else 0.dp, tween(200), label = "chipTop")
+            val chipBottom by animateDpAsState(
+                if (showBars && !searchOpen && !marking) bottomBarH else 0.dp, tween(200), label = "chipBottom",
+            )
+            var dragging by remember { mutableStateOf(false) }
+            var dragFraction by remember { mutableFloatStateOf(0f) }
+            val progress by remember(doc) {
+                derivedStateOf {
+                    val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+                    val within = if (first == null || first.size == 0) 0f else (-first.offset).toFloat() / first.size
+                    ((listState.firstVisibleItemIndex + within.coerceIn(0f, 1f)) / (doc.pageCount - 1).coerceAtLeast(1)).coerceIn(0f, 1f)
+                }
+            }
+            // Se oculta 2 s después de dejar de moverse (salvo con las barras visibles o TalkBack).
+            var chipVisible by remember { mutableStateOf(true) }
+            LaunchedEffect(listState.isScrollInProgress, dragging, showBars) {
+                if (listState.isScrollInProgress || dragging || showBars) chipVisible = true
+                else { delay(2000); chipVisible = false }
+            }
             val darkPage = mode == ReadingMode.DARK
-            Surface(
-                onClick = { jumping = true },
-                shape = RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50),
-                color = if (darkPage) Color(0xFF2E2E2E) else Color(0xFFF2F2F2),
-                contentColor = if (darkPage) Color.White else Color(0xFF212121),
-                border = BorderStroke(1.dp, if (darkPage) Color(0xFF3A3A3A) else Color(0xFFE0E0E0)),
-                modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = chipTop + 8.dp).offset(x = 1.dp) // el borde derecho queda fuera de la pantalla
-                    .heightIn(min = 32.dp).widthIn(min = 44.dp)
-                    .semantics { contentDescription = indicatorDesc },
+            BoxWithConstraints(
+                Modifier.align(Alignment.TopEnd).fillMaxHeight()
+                    .windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                    .padding(top = chipTop + 8.dp, bottom = pad.calculateBottomPadding() + chipBottom + 8.dp),
             ) {
-                Box(Modifier.padding(start = 14.dp, end = 12.dp), contentAlignment = Alignment.Center) {
-                    Text("${page + 1}", style = MaterialTheme.typography.labelLarge)
+                val chipH = 32.dp
+                val trackPx = with(LocalDensity.current) { (maxHeight - chipH).toPx() }.coerceAtLeast(1f)
+                val shown = if (dragging) dragFraction else progress
+                AnimatedVisibility(
+                    visible = chipVisible || talkBack, enter = fadeIn(), exit = fadeOut(),
+                    modifier = Modifier.offset { IntOffset(0, (shown * trackPx).roundToInt()) },
+                ) {
+                    Surface(
+                        onClick = { jumping = true },
+                        shape = RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50),
+                        color = if (darkPage) Color(0xFF2E2E2E) else Color(0xFFF2F2F2),
+                        contentColor = if (darkPage) Color.White else Color(0xFF212121),
+                        border = BorderStroke(1.dp, if (darkPage) Color(0xFF3A3A3A) else Color(0xFFE0E0E0)),
+                        shadowElevation = if (dragging) 4.dp else 0.dp,
+                        modifier = Modifier.offset(x = 1.dp) // el borde derecho queda fuera de la pantalla
+                            .height(chipH).widthIn(min = 44.dp)
+                            .pointerInput(doc) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { dragFraction = progress; dragging = true },
+                                    onDragEnd = { dragging = false },
+                                    onDragCancel = { dragging = false },
+                                ) { change, dy ->
+                                    change.consume()
+                                    dragFraction = (dragFraction + dy / trackPx).coerceIn(0f, 1f)
+                                    val target = (dragFraction * (doc.pageCount - 1)).roundToInt()
+                                    if (target != listState.firstVisibleItemIndex) scope.launch { listState.scrollToItem(target) }
+                                }
+                            }
+                            .semantics { contentDescription = indicatorDesc },
+                    ) {
+                        Box(Modifier.padding(start = 14.dp, end = 12.dp), contentAlignment = Alignment.Center) {
+                            Text("${page + 1}", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             }
             // Barra de acciones inferior: se desliza junto con la cabecera, encima de la página (no la empuja).
@@ -436,18 +498,18 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
                 Row(
                     Modifier.fillMaxWidth().background(ViewerBottomBar)
                         .then(if (pad.calculateBottomPadding() == 0.dp) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = if (isLandscape) 0.dp else 4.dp),
                 ) {
-                    BarAction(LeeloIcons.Rotate, stringResource(if (landscape) R.string.bar_vertical else R.string.bar_horizontal)) {
+                    BarAction(LeeloIcons.Rotate, compact = isLandscape, label = stringResource(if (landscape) R.string.bar_vertical else R.string.bar_horizontal)) {
                         landscape = !landscape; context.saveLandscape(landscape)
                     }
-                    BarAction(LeeloIcons.Eye, stringResource(R.string.bar_sepia), active = sepia) {
+                    BarAction(LeeloIcons.Eye, compact = isLandscape, label = stringResource(R.string.bar_sepia), active = sepia) {
                         mode = if (sepia) ReadingMode.NORMAL else ReadingMode.SEPIA; context.saveReadingMode(mode)
                     }
-                    BarAction(Icons.AutoMirrored.Filled.List, stringResource(R.string.highlights)) { listOpen = true }
+                    BarAction(Icons.AutoMirrored.Filled.List, compact = isLandscape, label = stringResource(R.string.highlights)) { listOpen = true }
                     BarAction(
-                        if (reading != null) Icons.Default.Close else Icons.Default.PlayArrow,
-                        stringResource(if (reading != null) R.string.stop else R.string.bar_listen), active = reading != null,
+                        if (reading != null) Icons.Default.Close else Icons.Default.PlayArrow, compact = isLandscape,
+                        label = stringResource(if (reading != null) R.string.stop else R.string.bar_listen), active = reading != null,
                     ) { reading?.cancel() ?: startReading(doc) }
                 }
             }
@@ -576,8 +638,18 @@ val ViewerBottomBar = Color(0xFF2E2E2E)
 
 /** Botón con icono y etiqueta de la barra inferior del lector. */
 @Composable
-private fun RowScope.BarAction(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
+private fun RowScope.BarAction(icon: ImageVector, label: String, active: Boolean = false, compact: Boolean = false, onClick: () -> Unit) {
     val tint = if (active) BrandRed else Color(0xFFC1C1C1)
+    // Horizontal: icono y texto en una fila de 44dp para dejarle la altura al texto del documento.
+    if (compact) return Row(
+        Modifier.weight(1f).clickable(onClick = onClick, role = Role.Button).heightIn(min = 44.dp)
+            .semantics { if (active) selected = true },
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
     Column(
         Modifier.weight(1f).clickable(onClick = onClick, role = Role.Button).heightIn(min = 56.dp).padding(vertical = 6.dp)
             .semantics { if (active) selected = true },
@@ -620,7 +692,7 @@ private fun ZoomablePages(
 
         // ponytail: el ancla horizontal se queda corta en el primer frame (el máximo del scroll se actualiza tras maquetar).
         fun zoomTo(target: Float, focus: Offset) {
-            val s = target.coerceIn(1f, MAX_ZOOM)
+            val s = target.coerceIn(MIN_ZOOM, MAX_ZOOM)
             val ratio = s / scale
             if (ratio == 1f) return
             scale = s
@@ -633,6 +705,7 @@ private fun ZoomablePages(
         }
 
         val pageWidth = with(LocalDensity.current) { (viewportPx * scale).toDp() }
+        val listWidth = with(LocalDensity.current) { (viewportPx * max(scale, 1f)).toDp() } // alejado: páginas centradas
         val renderPx = (viewportPx * settled).toInt().coerceIn(1, MAX_RENDER_PX)
 
         Box(
@@ -657,7 +730,7 @@ private fun ZoomablePages(
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { onTapPage() }, // un toque muestra u oculta la cabecera
-                        onDoubleTap = { p -> zoomTo(if (scale > 1.05f) 1f else 2.5f, p); settled = scale },
+                        onDoubleTap = { p -> zoomTo(if (abs(scale - 1f) > 0.05f) 1f else 2.5f, p); settled = scale },
                     )
                 }
                 // subrayando: un dedo marca, dos se mueven
@@ -684,16 +757,19 @@ private fun ZoomablePages(
             } else LazyColumn(
                 state = listState,
                 userScrollEnabled = !marking,
-                modifier = Modifier.width(pageWidth).fillMaxHeight(),
+                modifier = Modifier.width(listWidth).fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 // La primera página empieza bajo la cabecera; luego la cabecera flota encima sin mover el texto.
                 contentPadding = PaddingValues(top = topInset, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(doc.pageCount) { i ->
-                    PageImage(
-                        doc, i, renderPx, mode, hits.filter { it.page == i }, current,
-                        highlights.filter { it.page == i }, marking, loadText, onAdd, onTapHighlight,
-                    )
+                    Box(Modifier.width(pageWidth)) {
+                        PageImage(
+                            doc, i, renderPx, mode, hits.filter { it.page == i }, current,
+                            highlights.filter { it.page == i }, marking, loadText, onAdd, onTapHighlight,
+                        )
+                    }
                 }
             }
         }
