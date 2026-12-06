@@ -19,8 +19,8 @@ android {
         applicationId = "app.leelo.reader" // id público en Play; el namespace del código no necesita cambiar
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     signingConfigs {

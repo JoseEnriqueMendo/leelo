@@ -80,7 +80,7 @@ Office files are shown as **content, not a pixel-perfect copy**: text, headings 
 
 ## Install
 
-1. Download **`Leelo-v1.1.apk`** from the [latest release](../../releases/latest) on your phone.
+1. Download **`Leelo-v1.2.apk`** from the [latest release](../../releases/latest) on your phone.
 2. Open the file. If Android asks, allow your browser or file manager to **install unknown apps**.
 3. Open Leelo and tap **Allow access** so it can find your documents. You can also choose specific folders in **Settings** instead.
 
