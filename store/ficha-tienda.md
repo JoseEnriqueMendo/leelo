@@ -92,4 +92,4 @@ Available in English and Spanish.
 | Gráfico de función | 1024 × 500 PNG | Fondo rojo `#E0202B` con el ícono y el título |
 | Capturas de teléfono | 2 a 8, 1080 × 2400 | Desde el emulador o el Redmi: lista (claro), lista (oscuro), lector con búsqueda, modo sepia, Ajustes. **Usa PDF de ejemplo, no documentos personales.** |
 
-**Categoría:** Productividad (o Libros y obras de consulta) · **Contacto:** un correo público de soporte
+**Categoría:** Productividad (o Libros y obras de consulta) · **Contacto:** [@JoseEnriqueMendo](https://github.com/JoseEnriqueMendo) en GitHub; issues en https://github.com/JoseEnriqueMendo/leelo/issues (como sitio web). Play Console además pide un correo de contacto obligatorio

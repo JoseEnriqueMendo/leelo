@@ -10,7 +10,7 @@
 - La lectura en voz alta usa el motor de voz instalado en tu teléfono. El texto se procesa en el dispositivo según la configuración de ese motor.
 - No hay anuncios, analíticas, cuentas ni servicios de terceros.
 
-Si tienes preguntas, escríbenos a: **[correo de soporte]**
+Si tienes preguntas, abre un *issue* en [https://github.com/JoseEnriqueMendo/leelo/issues](https://github.com/JoseEnriqueMendo/leelo/issues) o contacta al autor en GitHub: [@JoseEnriqueMendo](https://github.com/JoseEnriqueMendo)
 
 ---
 
@@ -26,4 +26,4 @@ Si tienes preguntas, escríbenos a: **[correo de soporte]**
 - Read aloud uses the text-to-speech engine installed on your phone. Text is processed on the device according to that engine's settings.
 - There are no ads, analytics, accounts or third-party services.
 
-Questions? Contact us at: **[support email]**
+Questions? Open an issue at [https://github.com/JoseEnriqueMendo/leelo/issues](https://github.com/JoseEnriqueMendo/leelo/issues) or contact the author on GitHub: [@JoseEnriqueMendo](https://github.com/JoseEnriqueMendo)

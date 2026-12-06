@@ -167,7 +167,7 @@ Cada fase termina con un **APK que se puede probar en un teléfono real**. No se
 ### v1.0 — Publicación
 - [x] Ícono adaptativo propio (hoja blanca sobre rojo, con versión monocromática para Android 13+).
 - [x] Textos de la tienda ES/EN en [store/ficha-tienda.md](store/ficha-tienda.md), dentro de los límites de Play.
-- [x] Política de privacidad ES/EN en [store/privacidad.md](store/privacidad.md). *Falta poner el correo de soporte y publicarla en una URL.*
+- [x] Política de privacidad ES/EN en [store/privacidad.md](store/privacidad.md). *Contacto: el autor en GitHub (issues del repositorio). Ya tiene URL pública: https://github.com/JoseEnriqueMendo/leelo/blob/main/store/privacidad.md*
 - [x] Release con R8 y reducción de recursos: **APK de 7.3 MB**, `.aab` listo. Versión 1.0.
 - [x] Firma lista para leer `keystore.properties` (fuera de git). *Falta que tú crees la clave* (pasos en [store/PUBLICAR.md](store/PUBLICAR.md)).
 - [x] Control de accesibilidad en todas las pantallas: 0 nodos sin nombre (NAF).

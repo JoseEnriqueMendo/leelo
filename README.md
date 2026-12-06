@@ -174,6 +174,10 @@ The unit tests cover natural sort order, accent-insensitive search, text selecti
 
 Issues and pull requests are welcome.
 
+## Contact
+
+Questions, bugs or ideas? [Open an issue](https://github.com/JoseEnriqueMendo/leelo/issues) or reach the author on GitHub: [@JoseEnriqueMendo](https://github.com/JoseEnriqueMendo).
+
 ## License
 
 [MIT](LICENSE). Free to use, modify and share.
