@@ -7,6 +7,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import androidx.compose.ui.geometry.Rect
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
@@ -256,13 +258,8 @@ class Speaker(ctx: Context) {
  * 3) se verifica que el temporal abre, 4) se reemplaza el original; si el paso 4 falla, se restaura la copia.
  * Requiere permiso de escritura (carpetas agregadas desde la v0.3).
  */
-fun updatePdfHighlights(ctx: Context, uri: Uri, add: List<Highlight>, remove: List<Highlight> = emptyList()) {
-    val cr = ctx.contentResolver
-    val backup = File(ctx.cacheDir, "pdf-backup.pdf")
-    val tmp = File(ctx.cacheDir, "pdf-save.pdf")
-    try {
-        (cr.openInputStream(uri) ?: error("No se pudo leer $uri")).use { input -> backup.outputStream().use { input.copyTo(it) } }
-        PDDocument.load(backup).use { doc ->
+fun updatePdfHighlights(ctx: Context, uri: Uri, password: String?, add: List<Highlight>, remove: List<Highlight> = emptyList()) =
+    rewritePdf(ctx, uri, password, password) { doc ->
             for (h in add) {
                 val page = doc.getPage(h.page)
                 val box = page.cropBox
@@ -286,9 +283,32 @@ fun updatePdfHighlights(ctx: Context, uri: Uri, add: List<Highlight>, remove: Li
                 }
                 page.annotations = kept
             }
-            doc.save(tmp)
-        }
-        PDDocument.load(tmp).use { check(it.numberOfPages > 0) }
+    }
+
+/** Bloquear (`newPassword`), cambiar o quitar (`null`) la contraseña del archivo. */
+fun setPdfPassword(ctx: Context, uri: Uri, password: String?, newPassword: String?) = rewritePdf(ctx, uri, password, newPassword) { doc ->
+    if (newPassword == null) doc.isAllSecurityToBeRemoved = true
+    else doc.protect(StandardProtectionPolicy(newPassword, newPassword, AccessPermission()).apply { encryptionKeyLength = 256 })
+}
+
+/** Copia descifrada en caché para PdfRenderer (no abre PDF con contraseña). Lanza InvalidPasswordException si no coincide. */
+fun unlockToCache(ctx: Context, uri: Uri, password: String): Uri {
+    val out = File(ctx.cacheDir, "unlocked.pdf")
+    (ctx.contentResolver.openInputStream(uri) ?: error("No se pudo leer $uri")).use { input ->
+        PDDocument.load(input, password).use { it.isAllSecurityToBeRemoved = true; it.save(out) }
+    }
+    return Uri.fromFile(out)
+}
+
+private fun rewritePdf(ctx: Context, uri: Uri, password: String?, verifyPassword: String?, edit: (PDDocument) -> Unit) {
+    val cr = ctx.contentResolver
+    val backup = File(ctx.cacheDir, "pdf-backup.pdf")
+    val tmp = File(ctx.cacheDir, "pdf-save.pdf")
+    try {
+        (cr.openInputStream(uri) ?: error("No se pudo leer $uri")).use { input -> backup.outputStream().use { input.copyTo(it) } }
+        // Abierto con contraseña y sin quitar la seguridad, PdfBox vuelve a cifrar al guardar.
+        PDDocument.load(backup, password.orEmpty()).use { doc -> edit(doc); doc.save(tmp) }
+        PDDocument.load(tmp, verifyPassword.orEmpty()).use { check(it.numberOfPages > 0) }
         try {
             (cr.openOutputStream(uri, "wt") ?: error("No se pudo escribir")).use { out -> tmp.inputStream().use { it.copyTo(out) } }
         } catch (e: Exception) {

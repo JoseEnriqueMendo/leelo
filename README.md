@@ -39,7 +39,7 @@
 - **Folders only**: if you don't want to grant full storage access, you can pick specific folders instead.
 
 ### PDF reader
-- **Smooth scrolling**: vertical scrolling or page-by-page swiping, with pinch zoom from 0.5× (several pages at a glance) up to 5×, and double-tap zoom.
+- **Smooth scrolling**: vertical scrolling or page-by-page swiping, with pinch zoom from 0.5× (several pages at a glance) up to 5×. Double-tap steps through 100% → 200% → 300% → 100%, and the zoom level is shown as a percentage.
 - **Picks up where you left off**: the app remembers the last page of every document.
 - **Immersive reading**: tap the page to show or hide the toolbars. Landscape mode goes full screen, with compact toolbars when shown.
 - **Reading modes**: Normal, Dark (soft inverted) and Sepia.
@@ -47,6 +47,7 @@
 - **Highlight text** by dragging your finger. Highlights are kept in the app and can be saved into the PDF itself.
 - **Read aloud** with the system text-to-speech engine. It turns pages automatically.
 - **Fast scroll and go to page**: drag the page tab on the right edge to fly through the document, or tap it to type a page number.
+- **Lock with a password**: protect a PDF with AES-256 encryption, or remove its password. Leelo also opens password-protected PDFs.
 - **Large page buttons** for one-handed reading or accessibility.
 
 ### Office and text documents

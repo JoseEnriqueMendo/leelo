@@ -1,5 +1,22 @@
 package com.lectorpdf.app
 
+import java.io.File
+import androidx.compose.animation.core.animate
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -128,9 +145,26 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
     val cr = context.contentResolver
     // Mientras se guarda en el PDF el renderer se cierra (no leer un archivo a medio escribir) y luego se reabre.
     var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var docVersion by remember { mutableIntStateOf(0) }
-    val doc = remember(uri, docVersion, saving) { if (saving) null else runCatching { PdfDoc(cr, uri) }.getOrNull() }
+    // PDF con contraseña: PdfRenderer no los abre, así que se lee una copia descifrada en caché (se borra al salir).
+    var password by remember(uri) { mutableStateOf<String?>(null) }
+    var unlocked by remember(uri) { mutableStateOf<Uri?>(null) }
+    val docResult = remember(uri, docVersion, saving, unlocked) {
+        if (saving) Result.failure(IllegalStateException()) else runCatching { PdfDoc(cr, unlocked ?: uri) }
+    }
+    val doc = docResult.getOrNull()
+    val needsPassword = !saving && unlocked == null && docResult.exceptionOrNull() is SecurityException
     DisposableEffect(doc) { onDispose { doc?.close() } }
+    DisposableEffect(uri) { onDispose { File(context.cacheDir, "unlocked.pdf").delete() } }
+    var passwordError by remember { mutableStateOf(false) }
+    var lockSheet by remember { mutableStateOf(false) }
+    fun tryPassword(pwd: String) {
+        scope.launch {
+            val u = withContext(Dispatchers.IO) { runCatching { unlockToCache(context, uri, pwd) }.getOrNull() }
+            if (u == null) passwordError = true else { passwordError = false; password = pwd; unlocked = u; docVersion++ }
+        }
+    }
     val title = remember(uri) { displayName(cr, uri) ?: "" }
 
     // Continuar donde lo dejé.
@@ -153,10 +187,9 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
             if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
-    val scope = rememberCoroutineScope()
 
     // Un solo PdfText (PdfBox) para voz, búsqueda y subrayado; se abre la primera vez que hace falta.
-    val text = remember(uri) { lazy { PdfText(cr, uri) } }
+    val text = remember(uri, unlocked) { lazy { PdfText(cr, unlocked ?: uri) } }
     DisposableEffect(text) { onDispose { if (text.isInitialized()) runCatching { text.value.close() } } }
 
     // Subrayados: se guardan en la app al instante (no se modifica el PDF).
@@ -172,12 +205,30 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
         scope.launch {
             saving = true
             withFrameNanos { }; withFrameNanos { } // deja que se cierre el renderer antes de escribir
-            val result = withContext(Dispatchers.IO) { runCatching { updatePdfHighlights(context, uri, add, remove) } }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { updatePdfHighlights(context, uri, password, add, remove); password?.let { unlocked = unlockToCache(context, uri, it) } }
+            }
             if (result.isSuccess) {
                 onOk(); saveHighlights(); toast(context, okMsg)
             } else {
                 toast(context, if (result.exceptionOrNull() is SecurityException) R.string.save_no_permission else R.string.save_error)
             }
+            saving = false
+            docVersion++
+        }
+    }
+    fun changePassword(newPassword: String?) {
+        scope.launch {
+            saving = true
+            withFrameNanos { }; withFrameNanos { }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    setPdfPassword(context, uri, password, newPassword)
+                    newPassword?.let { unlockToCache(context, uri, it) }
+                }
+            }
+            result.onSuccess { u -> password = newPassword; unlocked = u; toast(context, if (newPassword != null) R.string.locked_ok else R.string.unlocked_ok) }
+                .onFailure { toast(context, if (it is SecurityException) R.string.save_no_permission else R.string.save_error) }
             saving = false
             docVersion++
         }
@@ -192,7 +243,7 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
         else { highlights.remove(h); saveHighlights() }
     }
     // Al abrir: mostrar los subrayados que ya tiene el archivo (hechos en Leelo o en otras apps).
-    LaunchedEffect(uri) {
+    LaunchedEffect(uri, unlocked) {
         val inFile = withContext(Dispatchers.IO) { runCatching { text.value.pdfHighlights() }.getOrDefault(emptyList()) }
         val missing = inFile.filter { f -> highlights.none { sameHighlight(it, f) } }
         if (missing.isNotEmpty()) { highlights += missing; saveHighlights() }
@@ -279,10 +330,10 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
     var barsVisible by remember { mutableStateOf(!isLandscape) }
     // Un solo estado (no remember(isLandscape)): el gesto de toque guarda la referencia y dejaría de funcionar al girar.
     LaunchedEffect(isLandscape) { barsVisible = !isLandscape }
-    // En horizontal la altura es escasa: barras compactas (como el original, ~48dp arriba y ~44dp abajo).
-    val topBarH = if (isLandscape) 48.dp else 64.dp
-    val bottomBarH = if (isLandscape) 44.dp else 64.dp
-    val keepBars = talkBack || searchOpen || marking || menu || doc == null || saving
+    // Barras bajas como el original (cabecera ~56dp sin título; barra inferior ~44dp con icono sobre texto).
+    val topBarH = if (isLandscape) 48.dp else 56.dp
+    val bottomBarH = 48.dp
+    val keepBars = talkBack || searchOpen || marking || menu || doc == null || saving || lockSheet
     val showBars = barsVisible || keepBars
     val window = activity?.window
     LaunchedEffect(showBars) {
@@ -310,7 +361,7 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
             TopAppBar(
                 title = {
                     if (searchOpen && doc != null) SearchField(query, R.string.search_in_pdf, onSearch = { runSearch(doc) }) { query = it }
-                    else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // Como el original: dentro de la lectura no se muestra el nombre del archivo (está en la hoja de opciones).
                 },
                 navigationIcon = {
                     if (searchOpen) IconButton(onClick = { closeSearch() }) {
@@ -410,7 +461,7 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
             return@Scaffold
         }
         if (doc == null) {
-            Box(Modifier.padding(pad)) { Message(stringResource(R.string.open_error)) }
+            if (!needsPassword) Box(Modifier.padding(pad)) { Message(stringResource(R.string.open_error)) }
             return@Scaffold
         }
         Box(Modifier.fillMaxSize()) {
@@ -497,19 +548,23 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
                 val sepia = mode == ReadingMode.SEPIA
                 Row(
                     Modifier.fillMaxWidth().background(ViewerBottomBar)
-                        .then(if (pad.calculateBottomPadding() == 0.dp) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(vertical = if (isLandscape) 0.dp else 4.dp),
+                        // En horizontal llega hasta el borde (como el original): la barra de gestos queda encima.
+                        .then(if (pad.calculateBottomPadding() == 0.dp && !isLandscape) Modifier.navigationBarsPadding() else Modifier),
                 ) {
-                    BarAction(LeeloIcons.Rotate, compact = isLandscape, label = stringResource(if (landscape) R.string.bar_vertical else R.string.bar_horizontal)) {
+                    val locked = password != null
+                    BarAction(if (locked) Icons.Default.Lock else LeeloIcons.LockOpen, stringResource(if (locked) R.string.bar_unlock else R.string.bar_lock), active = locked) {
+                        lockSheet = true
+                    }
+                    BarAction(LeeloIcons.Rotate, stringResource(if (landscape) R.string.bar_vertical else R.string.bar_horizontal)) {
                         landscape = !landscape; context.saveLandscape(landscape)
                     }
-                    BarAction(LeeloIcons.Eye, compact = isLandscape, label = stringResource(R.string.bar_sepia), active = sepia) {
+                    BarAction(LeeloIcons.Eye, stringResource(R.string.bar_sepia), active = sepia) {
                         mode = if (sepia) ReadingMode.NORMAL else ReadingMode.SEPIA; context.saveReadingMode(mode)
                     }
-                    BarAction(Icons.AutoMirrored.Filled.List, compact = isLandscape, label = stringResource(R.string.highlights)) { listOpen = true }
+                    BarAction(Icons.AutoMirrored.Filled.List, stringResource(R.string.highlights)) { listOpen = true }
                     BarAction(
-                        if (reading != null) Icons.Default.Close else Icons.Default.PlayArrow, compact = isLandscape,
-                        label = stringResource(if (reading != null) R.string.stop else R.string.bar_listen), active = reading != null,
+                        if (reading != null) Icons.Default.Close else Icons.Default.PlayArrow,
+                        stringResource(if (reading != null) R.string.stop else R.string.bar_listen), active = reading != null,
                     ) { reading?.cancel() ?: startReading(doc) }
                 }
             }
@@ -577,6 +632,20 @@ fun ViewerScreen(uri: Uri, onBack: () -> Unit) {
         Spacer(Modifier.navigationBarsPadding())
     }
 
+    if (needsPassword) PasswordSheet(
+        stringResource(R.string.locked_title), title, stringResource(R.string.open), passwordError, onDismiss = onBack, onConfirm = ::tryPassword,
+    )
+    if (lockSheet && doc != null) {
+        val locked = password != null
+        PasswordSheet(
+            stringResource(if (locked) R.string.unlock_title else R.string.lock_title), title,
+            stringResource(if (locked) R.string.unlock_it else R.string.lock_it), passwordError,
+            onDismiss = { lockSheet = false; passwordError = false },
+        ) { pwd ->
+            if (locked && pwd != password) passwordError = true // quitarla exige la contraseña actual
+            else { lockSheet = false; passwordError = false; changePassword(if (locked) null else pwd) }
+        }
+    }
     if (jumping && doc != null) JumpDialog(doc.pageCount, onDismiss = { jumping = false }) { n ->
         jumping = false
         scope.launch { listState.scrollToItem(n - 1) }
@@ -638,26 +707,50 @@ val ViewerBottomBar = Color(0xFF2E2E2E)
 
 /** Botón con icono y etiqueta de la barra inferior del lector. */
 @Composable
-private fun RowScope.BarAction(icon: ImageVector, label: String, active: Boolean = false, compact: Boolean = false, onClick: () -> Unit) {
+private fun RowScope.BarAction(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
     val tint = if (active) BrandRed else Color(0xFFC1C1C1)
-    // Horizontal: icono y texto en una fila de 44dp para dejarle la altura al texto del documento.
-    if (compact) return Row(
-        Modifier.weight(1f).clickable(onClick = onClick, role = Role.Button).heightIn(min = 44.dp)
-            .semantics { if (active) selected = true },
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
     Column(
-        Modifier.weight(1f).clickable(onClick = onClick, role = Role.Button).heightIn(min = 56.dp).padding(vertical = 6.dp)
+        Modifier.weight(1f).clickable(onClick = onClick, role = Role.Button).heightIn(min = 48.dp).padding(vertical = 4.dp)
             .semantics { if (active) selected = true },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(4.dp))
-        Text(label, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(label, color = tint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Hoja para pedir una contraseña (abrir un PDF protegido, bloquearlo o quitarle la contraseña). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PasswordSheet(title: String, fileName: String, confirm: String, error: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var value by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(fileName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            OutlinedTextField(
+                value, { value = it }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text(stringResource(R.string.password)) },
+                isError = error, supportingText = if (error) { { Text(stringResource(R.string.wrong_password)) } } else null,
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (value.isNotEmpty()) onConfirm(value) }),
+                trailingIcon = {
+                    IconButton(onClick = { visible = !visible }) {
+                        Icon(if (visible) LeeloIcons.EyeOff else LeeloIcons.Eye, stringResource(if (visible) R.string.hide_password else R.string.show_password))
+                    }
+                },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = onDismiss, Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.cancel)) }
+                Button(
+                    onClick = { onConfirm(value) }, enabled = value.isNotEmpty(), modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandRed, contentColor = Color.White),
+                ) { Text(confirm) }
+            }
+        }
     }
 }
 
@@ -689,6 +782,12 @@ private fun ZoomablePages(
         var settled by remember(horizontal) { mutableFloatStateOf(1f) } // al soltar: se re-renderiza nítido
         val viewportH = maxHeight
         val hScroll = rememberScrollState()
+        val zoomScope = rememberCoroutineScope()
+        // Porcentaje respecto al tamaño original: aparece al cambiar el zoom y se desvanece al quedarse quieto.
+        var showPct by remember { mutableStateOf(false) }
+        LaunchedEffect(horizontal) {
+            snapshotFlow { scale }.drop(1).collectLatest { showPct = true; delay(1200); showPct = false }
+        }
 
         // ponytail: el ancla horizontal se queda corta en el primer frame (el máximo del scroll se actualiza tras maquetar).
         fun zoomTo(target: Float, focus: Offset) {
@@ -730,7 +829,11 @@ private fun ZoomablePages(
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { onTapPage() }, // un toque muestra u oculta la cabecera
-                        onDoubleTap = { p -> zoomTo(if (abs(scale - 1f) > 0.05f) 1f else 2.5f, p); settled = scale },
+                        // Como el original: 100% → 200% → 300% → 100% (alejado, vuelve a 100%).
+                        onDoubleTap = { p ->
+                            val target = when { scale < 0.99f -> 1f; scale < 1.95f -> 2f; scale < 2.95f -> 3f; else -> 1f }
+                            zoomScope.launch { animate(scale, target, animationSpec = tween(250)) { v, _ -> zoomTo(v, p) }; settled = scale }
+                        },
                     )
                 }
                 // subrayando: un dedo marca, dos se mueven
@@ -772,6 +875,18 @@ private fun ZoomablePages(
                     }
                 }
             }
+        }
+        val pct = (scale * 100).roundToInt()
+        AnimatedVisibility(
+            showPct, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp),
+            enter = fadeIn(), exit = fadeOut(),
+        ) {
+            val desc = stringResource(R.string.zoom_level, pct)
+            Text(
+                "$pct%", color = Color.White, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.background(Color(0xCC5F5F5F), RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 6.dp)
+                    .semantics { contentDescription = desc; liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }

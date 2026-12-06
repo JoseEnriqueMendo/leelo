@@ -150,4 +150,18 @@
     <string name="slide_n">Slide %1$d</string>
     <string name="doc_empty">This document has no text.</string>
     <string name="no_docs_found">No documents found.</string>
+    <string name="bar_lock">Lock</string>
+    <string name="bar_unlock">Unlock</string>
+    <string name="lock_title">Secure your file</string>
+    <string name="unlock_title">Remove password</string>
+    <string name="locked_title">This PDF is password-protected</string>
+    <string name="password">Password</string>
+    <string name="show_password">Show password</string>
+    <string name="hide_password">Hide password</string>
+    <string name="lock_it">Lock it</string>
+    <string name="unlock_it">Remove</string>
+    <string name="wrong_password">Wrong password</string>
+    <string name="locked_ok">File locked with a password</string>
+    <string name="unlocked_ok">Password removed</string>
+    <string name="zoom_level">Zoom %1$d%%</string>
 </resources>

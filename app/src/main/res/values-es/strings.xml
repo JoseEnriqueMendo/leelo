@@ -151,4 +151,18 @@
     <string name="slide_n">Diapositiva %1$d</string>
     <string name="doc_empty">Este documento no tiene texto.</string>
     <string name="no_docs_found">No se encontraron documentos.</string>
+    <string name="bar_lock">Bloquear</string>
+    <string name="bar_unlock">Desbloquear</string>
+    <string name="lock_title">Proteger archivo</string>
+    <string name="unlock_title">Quitar contraseña</string>
+    <string name="locked_title">Este PDF tiene contraseña</string>
+    <string name="password">Contraseña</string>
+    <string name="show_password">Mostrar contraseña</string>
+    <string name="hide_password">Ocultar contraseña</string>
+    <string name="lock_it">Bloquear</string>
+    <string name="unlock_it">Quitar</string>
+    <string name="wrong_password">Contraseña incorrecta</string>
+    <string name="locked_ok">Archivo protegido con contraseña</string>
+    <string name="unlocked_ok">Contraseña quitada</string>
+    <string name="zoom_level">Zoom %1$d%%</string>
 </resources>
